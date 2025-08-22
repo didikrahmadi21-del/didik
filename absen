@@ -1,0 +1,1148 @@
+import { useState, useEffect, useMemo, useRef } from "react";
+import { Toaster } from "@/components/ui/toaster";
+import { Toaster as Sonner } from "@/components/ui/sonner";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import { 
+  GraduationCap, 
+  QrCode, 
+  Users, 
+  BarChart3, 
+  UserCheck, 
+  Clock, 
+  UserX, 
+  TrendingUp,
+  Search,
+  Download,
+  User,
+  Eye,
+  Trash2,
+  Plus,
+  Camera,
+  CameraOff,
+  CheckCircle,
+  XCircle,
+  Copy,
+  Check
+} from "lucide-react";
+import { format } from "date-fns";
+import { id } from "date-fns/locale";
+import { useToast } from "@/hooks/use-toast";
+import QrScanner from "qr-scanner";
+import QRCode from "qrcode";
+
+const queryClient = new QueryClient();
+
+// Types
+interface Student {
+  id: string;
+  nisn: string;
+  name: string;
+  class: string;
+  email?: string;
+  createdAt: Date;
+}
+
+interface AttendanceRecord {
+  id: string;
+  studentId: string;
+  nisn: string;
+  studentName: string;
+  timestamp: Date;
+  status: 'present' | 'late';
+}
+
+interface AttendanceStats {
+  totalStudents: number;
+  presentToday: number;
+  lateToday: number;
+  absentToday: number;
+  attendanceRate: number;
+}
+
+// Custom hook for localStorage
+function useLocalStorage<T>(key: string, initialValue: T): [T, React.Dispatch<React.SetStateAction<T>>] {
+  const [storedValue, setStoredValue] = useState<T>(() => {
+    try {
+      const item = window.localStorage.getItem(key);
+      return item ? JSON.parse(item) : initialValue;
+    } catch (error) {
+      console.error(`Error reading localStorage key "${key}":`, error);
+      return initialValue;
+    }
+  });
+
+  const setValue: React.Dispatch<React.SetStateAction<T>> = (value) => {
+    try {
+      const valueToStore = value instanceof Function ? value(storedValue) : value;
+      setStoredValue(valueToStore);
+      window.localStorage.setItem(key, JSON.stringify(valueToStore));
+    } catch (error) {
+      console.error(`Error setting localStorage key "${key}":`, error);
+    }
+  };
+
+  return [storedValue, setValue];
+}
+
+// Header Component
+function Header({ activeTab, onTabChange }: { activeTab: string; onTabChange: (tab: string) => void }) {
+  const tabs = [
+    { id: 'dashboard', label: 'Dashboard', icon: BarChart3 },
+    { id: 'students', label: 'Data Siswa', icon: Users },
+    { id: 'scanner', label: 'Scan Absensi', icon: QrCode },
+  ];
+
+  return (
+    <header className="bg-card shadow-soft border-b border-border">
+      <div className="container mx-auto px-4 py-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="p-2 bg-hero-gradient rounded-lg">
+              <GraduationCap className="w-6 h-6 text-white" />
+            </div>
+            <div>
+              <h1 className="text-xl font-bold text-foreground">Sistem Absensi QR</h1>
+              <p className="text-sm text-muted-foreground">Kelola absensi siswa dengan mudah</p>
+            </div>
+          </div>
+          
+          <nav className="flex gap-2">
+            {tabs.map((tab) => {
+              const Icon = tab.icon;
+              return (
+                <Button
+                  key={tab.id}
+                  variant={activeTab === tab.id ? "default" : "ghost"}
+                  size="sm"
+                  onClick={() => onTabChange(tab.id)}
+                  className="gap-2"
+                >
+                  <Icon className="w-4 h-4" />
+                  {tab.label}
+                </Button>
+              );
+            })}
+          </nav>
+        </div>
+      </div>
+    </header>
+  );
+}
+
+// QR Code Dialog Component
+function QRCodeDialog({ open, onOpenChange, student }: { open: boolean; onOpenChange: (open: boolean) => void; student: Student }) {
+  const [qrDataURL, setQrDataURL] = useState<string>("");
+  const [copied, setCopied] = useState(false);
+  const { toast } = useToast();
+
+  useEffect(() => {
+    if (open && student.nisn) {
+      generateQRCode();
+    }
+  }, [open, student.nisn]);
+
+  const generateQRCode = async () => {
+    try {
+      const qrData = JSON.stringify({
+        nisn: student.nisn,
+        name: student.name,
+        timestamp: new Date().toISOString(),
+      });
+      
+      const dataURL = await QRCode.toDataURL(qrData, {
+        width: 300,
+        margin: 2,
+        color: {
+          dark: '#1e40af',
+          light: '#ffffff',
+        },
+      });
+      
+      setQrDataURL(dataURL);
+    } catch (error) {
+      console.error('Error generating QR code:', error);
+      toast({
+        title: "Error",
+        description: "Gagal membuat QR Code",
+        variant: "destructive",
+      });
+    }
+  };
+
+  const downloadQR = () => {
+    if (qrDataURL) {
+      const link = document.createElement('a');
+      link.download = `qr-${student.nisn}-${student.name}.png`;
+      link.href = qrDataURL;
+      link.click();
+    }
+  };
+
+  const copyNISN = async () => {
+    try {
+      await navigator.clipboard.writeText(student.nisn);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+      toast({
+        title: "Berhasil",
+        description: "NISN berhasil disalin",
+      });
+    } catch (error) {
+      toast({
+        title: "Error",
+        description: "Gagal menyalin NISN",
+        variant: "destructive",
+      });
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>QR Code Absensi</DialogTitle>
+        </DialogHeader>
+        
+        <div className="space-y-6">
+          <div className="text-center space-y-2">
+            <h3 className="font-semibold text-lg">{student.name}</h3>
+            <div className="flex items-center justify-center gap-2">
+              <span className="text-muted-foreground">NISN:</span>
+              <code className="bg-muted px-2 py-1 rounded text-sm font-mono">
+                {student.nisn}
+              </code>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={copyNISN}
+                className="h-6 w-6 p-0"
+              >
+                {copied ? (
+                  <Check className="w-3 h-3 text-success" />
+                ) : (
+                  <Copy className="w-3 h-3" />
+                )}
+              </Button>
+            </div>
+          </div>
+
+          {qrDataURL && (
+            <div className="flex justify-center">
+              <div className="p-4 bg-white rounded-lg shadow-soft border">
+                <img 
+                  src={qrDataURL} 
+                  alt={`QR Code untuk ${student.name}`}
+                  className="w-64 h-64"
+                />
+              </div>
+            </div>
+          )}
+
+          <div className="flex gap-2">
+            <Button onClick={downloadQR} className="flex-1">
+              <Download className="w-4 h-4" />
+              Unduh QR Code
+            </Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// Student Card Component
+function StudentCard({ student, onDelete }: { student: Student; onDelete: (id: string) => void }) {
+  const [showQR, setShowQR] = useState(false);
+
+  return (
+    <>
+      <Card className="bg-card-gradient shadow-soft hover:shadow-medium transition-all duration-300 group">
+        <CardHeader className="pb-3">
+          <div className="flex items-start justify-between">
+            <div className="flex items-center gap-3">
+              <div className="p-2 bg-muted rounded-lg group-hover:bg-primary group-hover:text-primary-foreground transition-colors">
+                <User className="w-5 h-5" />
+              </div>
+              <div>
+                <CardTitle className="text-lg font-semibold">{student.name}</CardTitle>
+                <Badge variant="outline" className="mt-1">
+                  {student.class}
+                </Badge>
+              </div>
+            </div>
+          </div>
+        </CardHeader>
+        
+        <CardContent className="space-y-4">
+          <div className="space-y-2">
+            <div className="flex justify-between text-sm">
+              <span className="text-muted-foreground">NISN:</span>
+              <span className="font-mono font-medium">{student.nisn}</span>
+            </div>
+            {student.email && (
+              <div className="flex justify-between text-sm">
+                <span className="text-muted-foreground">Email:</span>
+                <span className="truncate ml-2">{student.email}</span>
+              </div>
+            )}
+          </div>
+          
+          <div className="flex gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setShowQR(true)}
+              className="flex-1"
+            >
+              <QrCode className="w-4 h-4" />
+              QR Code
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => onDelete(student.id)}
+              className="text-destructive hover:bg-destructive hover:text-destructive-foreground"
+            >
+              <Trash2 className="w-4 h-4" />
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+
+      <QRCodeDialog
+        open={showQR}
+        onOpenChange={setShowQR}
+        student={student}
+      />
+    </>
+  );
+}
+
+// Add Student Dialog Component
+function AddStudentDialog({ onAddStudent }: { onAddStudent: (student: Omit<Student, 'id' | 'createdAt'>) => void }) {
+  const [open, setOpen] = useState(false);
+  const [formData, setFormData] = useState({
+    nisn: "",
+    name: "",
+    class: "",
+    email: "",
+  });
+  const { toast } = useToast();
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    
+    if (!formData.nisn || !formData.name || !formData.class) {
+      toast({
+        title: "Error",
+        description: "NISN, Nama, dan Kelas harus diisi",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    if (formData.nisn.length !== 10 || !/^\d+$/.test(formData.nisn)) {
+      toast({
+        title: "Error",
+        description: "NISN harus terdiri dari 10 digit angka",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    onAddStudent({
+      nisn: formData.nisn,
+      name: formData.name,
+      class: formData.class,
+      email: formData.email || undefined,
+    });
+
+    setFormData({ nisn: "", name: "", class: "", email: "" });
+    setOpen(false);
+    
+    toast({
+      title: "Berhasil",
+      description: "Siswa berhasil ditambahkan",
+    });
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button className="gap-2">
+          <Plus className="w-4 h-4" />
+          Tambah Siswa
+        </Button>
+      </DialogTrigger>
+      
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Tambah Siswa Baru</DialogTitle>
+        </DialogHeader>
+        
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div className="space-y-2">
+            <Label htmlFor="nisn">NISN *</Label>
+            <Input
+              id="nisn"
+              type="text"
+              placeholder="Masukkan 10 digit NISN"
+              value={formData.nisn}
+              onChange={(e) => setFormData({ ...formData, nisn: e.target.value })}
+              maxLength={10}
+              pattern="\d{10}"
+            />
+            <p className="text-xs text-muted-foreground">
+              NISN harus terdiri dari 10 digit angka
+            </p>
+          </div>
+          
+          <div className="space-y-2">
+            <Label htmlFor="name">Nama Lengkap *</Label>
+            <Input
+              id="name"
+              type="text"
+              placeholder="Masukkan nama lengkap siswa"
+              value={formData.name}
+              onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+            />
+          </div>
+          
+          <div className="space-y-2">
+            <Label htmlFor="class">Kelas *</Label>
+            <Input
+              id="class"
+              type="text"
+              placeholder="Contoh: XII IPA 1"
+              value={formData.class}
+              onChange={(e) => setFormData({ ...formData, class: e.target.value })}
+            />
+          </div>
+          
+          <div className="space-y-2">
+            <Label htmlFor="email">Email (Opsional)</Label>
+            <Input
+              id="email"
+              type="email"
+              placeholder="Masukkan email siswa"
+              value={formData.email}
+              onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+            />
+          </div>
+          
+          <div className="flex gap-2 pt-4">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setOpen(false)}
+              className="flex-1"
+            >
+              Batal
+            </Button>
+            <Button type="submit" className="flex-1">
+              Tambah Siswa
+            </Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// Dashboard Component
+function AttendanceDashboard({ students, attendanceRecords }: { students: Student[]; attendanceRecords: AttendanceRecord[] }) {
+  const stats = useMemo((): AttendanceStats => {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    
+    const todayRecords = attendanceRecords.filter(record => {
+      const recordDate = new Date(record.timestamp);
+      recordDate.setHours(0, 0, 0, 0);
+      return recordDate.getTime() === today.getTime();
+    });
+
+    const presentToday = todayRecords.filter(r => r.status === 'present').length;
+    const lateToday = todayRecords.filter(r => r.status === 'late').length;
+    const totalPresent = presentToday + lateToday;
+    const absentToday = students.length - totalPresent;
+    const attendanceRate = students.length > 0 ? (totalPresent / students.length) * 100 : 0;
+
+    return {
+      totalStudents: students.length,
+      presentToday: presentToday,
+      lateToday: lateToday,
+      absentToday: absentToday,
+      attendanceRate: attendanceRate,
+    };
+  }, [students, attendanceRecords]);
+
+  const todayAttendance = useMemo(() => {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    
+    return attendanceRecords
+      .filter(record => {
+        const recordDate = new Date(record.timestamp);
+        recordDate.setHours(0, 0, 0, 0);
+        return recordDate.getTime() === today.getTime();
+      })
+      .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
+      .slice(0, 10);
+  }, [attendanceRecords]);
+
+  const StatCard = ({ 
+    title, 
+    value, 
+    icon: Icon, 
+    color = "primary",
+    subtitle 
+  }: { 
+    title: string; 
+    value: string | number; 
+    icon: any; 
+    color?: string;
+    subtitle?: string;
+  }) => (
+    <Card className="bg-card-gradient shadow-soft hover:shadow-medium transition-all duration-300">
+      <CardContent className="p-6">
+        <div className="flex items-center justify-between">
+          <div>
+            <p className="text-sm font-medium text-muted-foreground mb-1">{title}</p>
+            <p className="text-2xl font-bold">{value}</p>
+            {subtitle && (
+              <p className="text-xs text-muted-foreground mt-1">{subtitle}</p>
+            )}
+          </div>
+          <div className={`p-3 rounded-lg ${
+            color === 'success' ? 'bg-success/10 text-success' :
+            color === 'warning' ? 'bg-warning/10 text-warning' :
+            color === 'destructive' ? 'bg-destructive/10 text-destructive' :
+            'bg-primary/10 text-primary'
+          }`}>
+            <Icon className="w-6 h-6" />
+          </div>
+        </div>
+      </CardContent>
+    </Card>
+  );
+
+  return (
+    <div className="space-y-6">
+      {/* Hero Section */}
+      <div className="relative overflow-hidden rounded-xl bg-hero-gradient p-8 text-white">
+        <div className="relative z-10">
+          <h1 className="text-3xl font-bold mb-2">Dashboard Absensi</h1>
+          <p className="text-white/90 mb-4">
+            Kelola dan pantau kehadiran siswa secara real-time
+          </p>
+          <div className="text-sm text-white/80">
+            {format(new Date(), "EEEE, dd MMMM yyyy", { locale: id })}
+          </div>
+        </div>
+        <div className="absolute top-0 right-0 w-32 h-32 bg-white/10 rounded-full -mr-16 -mt-16" />
+        <div className="absolute bottom-0 left-0 w-24 h-24 bg-white/5 rounded-full -ml-12 -mb-12" />
+      </div>
+
+      {/* Stats Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+        <StatCard
+          title="Total Siswa"
+          value={stats.totalStudents}
+          icon={Users}
+          color="primary"
+        />
+        <StatCard
+          title="Hadir Hari Ini"
+          value={stats.presentToday}
+          icon={UserCheck}
+          color="success"
+        />
+        <StatCard
+          title="Terlambat"
+          value={stats.lateToday}
+          icon={Clock}
+          color="warning"
+        />
+        <StatCard
+          title="Tidak Hadir"
+          value={stats.absentToday}
+          icon={UserX}
+          color="destructive"
+        />
+      </div>
+
+      {/* Attendance Rate */}
+      <Card className="bg-card-gradient shadow-soft">
+        <CardContent className="p-6">
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-lg font-semibold">Tingkat Kehadiran Hari Ini</h3>
+            <TrendingUp className="w-5 h-5 text-muted-foreground" />
+          </div>
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-3xl font-bold text-primary">
+                {stats.attendanceRate.toFixed(1)}%
+              </span>
+              <Badge variant={stats.attendanceRate >= 80 ? "default" : "destructive"}>
+                {stats.attendanceRate >= 80 ? "Baik" : "Perlu Perhatian"}
+              </Badge>
+            </div>
+            <div className="w-full bg-muted rounded-full h-2">
+              <div 
+                className="bg-primary h-2 rounded-full transition-all duration-500"
+                style={{ width: `${stats.attendanceRate}%` }}
+              />
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Recent Attendance */}
+      <Card className="bg-card-gradient shadow-soft">
+        <CardHeader>
+          <CardTitle>Absensi Terbaru Hari Ini</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {todayAttendance.length === 0 ? (
+            <div className="text-center py-8">
+              <UserX className="w-12 h-12 text-muted-foreground mx-auto mb-3" />
+              <p className="text-muted-foreground">Belum ada absensi hari ini</p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {todayAttendance.map((record) => (
+                <div key={record.id} className="flex items-center justify-between p-3 bg-muted/50 rounded-lg">
+                  <div className="flex items-center gap-3">
+                    <div className={`w-3 h-3 rounded-full ${
+                      record.status === 'present' ? 'bg-success' : 'bg-warning'
+                    }`} />
+                    <div>
+                      <p className="font-medium">{record.studentName}</p>
+                      <p className="text-sm text-muted-foreground font-mono">
+                        NISN: {record.nisn}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <Badge variant={record.status === 'present' ? "default" : "secondary"}>
+                      {record.status === 'present' ? 'Hadir' : 'Terlambat'}
+                    </Badge>
+                    <p className="text-xs text-muted-foreground mt-1">
+                      {format(new Date(record.timestamp), "HH:mm")}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+// Students Manager Component
+function StudentsManager({ students, onAddStudent, onDeleteStudent }: { 
+  students: Student[]; 
+  onAddStudent: (student: Omit<Student, 'id' | 'createdAt'>) => void; 
+  onDeleteStudent: (id: string) => void 
+}) {
+  const [searchTerm, setSearchTerm] = useState("");
+
+  const filteredStudents = useMemo(() => {
+    return students.filter(student =>
+      student.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      student.nisn.includes(searchTerm) ||
+      student.class.toLowerCase().includes(searchTerm.toLowerCase())
+    );
+  }, [students, searchTerm]);
+
+  const exportStudents = () => {
+    const csvContent = [
+      ['NISN', 'Nama', 'Kelas', 'Email'],
+      ...students.map(student => [
+        student.nisn,
+        student.name,
+        student.class,
+        student.email || ''
+      ])
+    ].map(row => row.join(',')).join('\n');
+
+    const blob = new Blob([csvContent], { type: 'text/csv' });
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `data-siswa-${new Date().toISOString().split('T')[0]}.csv`;
+    link.click();
+    window.URL.revokeObjectURL(url);
+  };
+
+  const classStats = useMemo(() => {
+    const classes = students.reduce((acc, student) => {
+      acc[student.class] = (acc[student.class] || 0) + 1;
+      return acc;
+    }, {} as Record<string, number>);
+    return Object.entries(classes).sort(([, a], [, b]) => b - a);
+  }, [students]);
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <Card className="bg-card-gradient shadow-soft">
+        <CardHeader>
+          <div className="flex items-center justify-between">
+            <div>
+              <CardTitle className="flex items-center gap-2">
+                <Users className="w-5 h-5" />
+                Manajemen Data Siswa
+              </CardTitle>
+              <p className="text-muted-foreground mt-1">
+                Kelola data siswa dan buat QR Code absensi
+              </p>
+            </div>
+            <div className="flex gap-2">
+              <Button variant="outline" onClick={exportStudents} size="sm">
+                <Download className="w-4 h-4" />
+                Export CSV
+              </Button>
+              <AddStudentDialog onAddStudent={onAddStudent} />
+            </div>
+          </div>
+        </CardHeader>
+      </Card>
+
+      {/* Stats */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <Card className="bg-card-gradient shadow-soft">
+          <CardContent className="p-6">
+            <div className="text-center">
+              <p className="text-2xl font-bold text-primary">{students.length}</p>
+              <p className="text-sm text-muted-foreground">Total Siswa</p>
+            </div>
+          </CardContent>
+        </Card>
+        
+        <Card className="bg-card-gradient shadow-soft">
+          <CardContent className="p-6">
+            <div className="text-center">
+              <p className="text-2xl font-bold text-secondary">{classStats.length}</p>
+              <p className="text-sm text-muted-foreground">Total Kelas</p>
+            </div>
+          </CardContent>
+        </Card>
+        
+        <Card className="bg-card-gradient shadow-soft">
+          <CardContent className="p-6">
+            <div className="text-center">
+              <p className="text-2xl font-bold text-accent">
+                {students.filter(s => s.email).length}
+              </p>
+              <p className="text-sm text-muted-foreground">Siswa dengan Email</p>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Class Distribution */}
+      {classStats.length > 0 && (
+        <Card className="bg-card-gradient shadow-soft">
+          <CardHeader>
+            <CardTitle>Distribusi Kelas</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="flex flex-wrap gap-2">
+              {classStats.map(([className, count]) => (
+                <Badge key={className} variant="outline" className="px-3 py-1">
+                  {className}: {count} siswa
+                </Badge>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Search */}
+      <Card className="bg-card-gradient shadow-soft">
+        <CardContent className="p-6">
+          <div className="relative">
+            <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-muted-foreground w-4 h-4" />
+            <Input
+              placeholder="Cari berdasarkan nama, NISN, atau kelas..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              className="pl-10"
+            />
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Students Grid */}
+      {students.length === 0 ? (
+        <Card className="bg-card-gradient shadow-soft">
+          <CardContent className="p-12">
+            <div className="text-center">
+              <Users className="w-16 h-16 text-muted-foreground mx-auto mb-4" />
+              <h3 className="text-lg font-semibold mb-2">Belum Ada Data Siswa</h3>
+              <p className="text-muted-foreground mb-4">
+                Mulai dengan menambahkan siswa pertama Anda
+              </p>
+              <AddStudentDialog onAddStudent={onAddStudent} />
+            </div>
+          </CardContent>
+        </Card>
+      ) : filteredStudents.length === 0 ? (
+        <Card className="bg-card-gradient shadow-soft">
+          <CardContent className="p-12">
+            <div className="text-center">
+              <Search className="w-16 h-16 text-muted-foreground mx-auto mb-4" />
+              <h3 className="text-lg font-semibold mb-2">Tidak Ada Hasil</h3>
+              <p className="text-muted-foreground">
+                Tidak ada siswa yang sesuai dengan pencarian "{searchTerm}"
+              </p>
+            </div>
+          </CardContent>
+        </Card>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          {filteredStudents.map((student) => (
+            <StudentCard
+              key={student.id}
+              student={student}
+              onDelete={onDeleteStudent}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Attendance Scanner Component
+function AttendanceScanner({ students, onMarkAttendance }: { 
+  students: Student[]; 
+  onMarkAttendance: (record: Omit<AttendanceRecord, 'id'>) => void 
+}) {
+  const [isScanning, setIsScanning] = useState(false);
+  const [lastScan, setLastScan] = useState<{ nisn: string; name: string; status: 'success' | 'error'; message: string } | null>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const scannerRef = useRef<QrScanner | null>(null);
+  const { toast } = useToast();
+
+  useEffect(() => {
+    return () => {
+      if (scannerRef.current) {
+        scannerRef.current.destroy();
+      }
+    };
+  }, []);
+
+  const startScanning = async () => {
+    if (!videoRef.current) return;
+
+    try {
+      scannerRef.current = new QrScanner(
+        videoRef.current,
+        (result) => handleScanResult(result.data),
+        {
+          returnDetailedScanResult: true,
+          highlightScanRegion: true,
+          highlightCodeOutline: true,
+        }
+      );
+
+      await scannerRef.current.start();
+      setIsScanning(true);
+      toast({
+        title: "Scanner Aktif",
+        description: "Arahkan kamera ke QR Code siswa",
+      });
+    } catch (error) {
+      console.error('Error starting scanner:', error);
+      toast({
+        title: "Error",
+        description: "Gagal mengakses kamera. Pastikan izin kamera sudah diberikan.",
+        variant: "destructive",
+      });
+    }
+  };
+
+  const stopScanning = () => {
+    if (scannerRef.current) {
+      scannerRef.current.stop();
+      scannerRef.current.destroy();
+      scannerRef.current = null;
+    }
+    setIsScanning(false);
+  };
+
+  const handleScanResult = (data: string) => {
+    try {
+      const qrData = JSON.parse(data);
+      const { nisn, name } = qrData;
+
+      if (!nisn || !name) {
+        throw new Error('QR Code tidak valid');
+      }
+
+      // Cari siswa berdasarkan NISN
+      const student = students.find(s => s.nisn === nisn);
+      if (!student) {
+        setLastScan({
+          nisn,
+          name,
+          status: 'error',
+          message: 'Siswa tidak ditemukan dalam database'
+        });
+        toast({
+          title: "Siswa Tidak Ditemukan",
+          description: `NISN ${nisn} tidak terdaftar`,
+          variant: "destructive",
+        });
+        return;
+      }
+
+      // Tentukan status berdasarkan waktu
+      const now = new Date();
+      const currentHour = now.getHours();
+      const currentMinute = now.getMinutes();
+      const currentTime = currentHour * 60 + currentMinute;
+      
+      // Asumsi jam masuk: 07:00, batas terlambat: 07:30
+      const onTimeLimit = 7 * 60 + 30; // 07:30 dalam menit
+      
+      let status: 'present' | 'late' = currentTime <= onTimeLimit ? 'present' : 'late';
+
+      // Buat record absensi
+      const attendanceRecord: Omit<AttendanceRecord, 'id'> = {
+        studentId: student.id,
+        nisn: student.nisn,
+        studentName: student.name,
+        timestamp: new Date(),
+        status,
+      };
+
+      onMarkAttendance(attendanceRecord);
+
+      setLastScan({
+        nisn: student.nisn,
+        name: student.name,
+        status: 'success',
+        message: status === 'present' ? 'Hadir tepat waktu' : 'Hadir terlambat'
+      });
+
+      toast({
+        title: "Absensi Berhasil",
+        description: `${student.name} - ${status === 'present' ? 'Hadir' : 'Terlambat'}`,
+        variant: status === 'present' ? undefined : "destructive",
+      });
+
+    } catch (error) {
+      setLastScan({
+        nisn: 'Unknown',
+        name: 'Unknown',
+        status: 'error',
+        message: 'QR Code tidak valid atau rusak'
+      });
+      
+      toast({
+        title: "QR Code Invalid",
+        description: "QR Code tidak dapat dibaca atau format salah",
+        variant: "destructive",
+      });
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <Card className="bg-card-gradient shadow-medium">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Camera className="w-5 h-5" />
+            Scanner QR Code Absensi
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="relative">
+            <video
+              ref={videoRef}
+              className="w-full h-64 bg-muted rounded-lg object-cover"
+              style={{ display: isScanning ? 'block' : 'none' }}
+            />
+            {!isScanning && (
+              <div className="w-full h-64 bg-muted rounded-lg flex items-center justify-center">
+                <div className="text-center">
+                  <CameraOff className="w-12 h-12 text-muted-foreground mx-auto mb-2" />
+                  <p className="text-muted-foreground">Kamera tidak aktif</p>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="flex gap-2">
+            {!isScanning ? (
+              <Button onClick={startScanning} className="flex-1">
+                <Camera className="w-4 h-4" />
+                Mulai Scan
+              </Button>
+            ) : (
+              <Button variant="destructive" onClick={stopScanning} className="flex-1">
+                <CameraOff className="w-4 h-4" />
+                Berhenti Scan
+              </Button>
+            )}
+          </div>
+        </CardContent>
+      </Card>
+
+      {lastScan && (
+        <Card className={`shadow-soft ${
+          lastScan.status === 'success' 
+            ? 'border-success bg-success/5' 
+            : 'border-destructive bg-destructive/5'
+        }`}>
+          <CardContent className="pt-6">
+            <div className="flex items-center gap-3">
+              {lastScan.status === 'success' ? (
+                <CheckCircle className="w-8 h-8 text-success" />
+              ) : (
+                <XCircle className="w-8 h-8 text-destructive" />
+              )}
+              <div className="flex-1">
+                <div className="flex items-center gap-2 mb-1">
+                  <h3 className="font-semibold">{lastScan.name}</h3>
+                  <Badge variant="outline" className="font-mono text-xs">
+                    {lastScan.nisn}
+                  </Badge>
+                </div>
+                <p className="text-sm text-muted-foreground">{lastScan.message}</p>
+              </div>
+              <Clock className="w-5 h-5 text-muted-foreground" />
+            </div>
+          </CardContent>
+        </Card>
+      )}
+    </div>
+  );
+}
+
+// Main Index Component
+function Index() {
+  const [activeTab, setActiveTab] = useState("dashboard");
+  const [students, setStudents] = useLocalStorage<Student[]>("students", []);
+  const [attendanceRecords, setAttendanceRecords] = useLocalStorage<AttendanceRecord[]>("attendance", []);
+  const { toast } = useToast();
+
+  const handleAddStudent = (studentData: Omit<Student, 'id' | 'createdAt'>) => {
+    // Check if NISN already exists
+    if (students.some(s => s.nisn === studentData.nisn)) {
+      toast({
+        title: "Error",
+        description: "NISN sudah terdaftar",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    const newStudent: Student = {
+      ...studentData,
+      id: crypto.randomUUID(),
+      createdAt: new Date(),
+    };
+
+    setStudents(prev => [...prev, newStudent]);
+  };
+
+  const handleDeleteStudent = (id: string) => {
+    setStudents(prev => prev.filter(s => s.id !== id));
+    // Also remove attendance records for this student
+    setAttendanceRecords(prev => prev.filter(r => r.studentId !== id));
+    
+    toast({
+      title: "Berhasil",
+      description: "Siswa berhasil dihapus",
+    });
+  };
+
+  const handleMarkAttendance = (record: Omit<AttendanceRecord, 'id'>) => {
+    // Check if student already marked attendance today
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    
+    const existingRecord = attendanceRecords.find(r => {
+      const recordDate = new Date(r.timestamp);
+      recordDate.setHours(0, 0, 0, 0);
+      return r.nisn === record.nisn && recordDate.getTime() === today.getTime();
+    });
+
+    if (existingRecord) {
+      toast({
+        title: "Sudah Absen",
+        description: "Siswa sudah melakukan absensi hari ini",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    const newRecord: AttendanceRecord = {
+      ...record,
+      id: crypto.randomUUID(),
+    };
+
+    setAttendanceRecords(prev => [...prev, newRecord]);
+  };
+
+  return (
+    <div className="min-h-screen bg-background">
+      <Header activeTab={activeTab} onTabChange={setActiveTab} />
+      
+      <main className="container mx-auto px-4 py-8">
+        {activeTab === "dashboard" && (
+          <AttendanceDashboard 
+            students={students} 
+            attendanceRecords={attendanceRecords} 
+          />
+        )}
+        
+        {activeTab === "students" && (
+          <StudentsManager
+            students={students}
+            onAddStudent={handleAddStudent}
+            onDeleteStudent={handleDeleteStudent}
+          />
+        )}
+        
+        {activeTab === "scanner" && (
+          <AttendanceScanner
+            students={students}
+            onMarkAttendance={handleMarkAttendance}
+          />
+        )}
+      </main>
+    </div>
+  );
+}
+
+// Main App Component
+const App = () => (
+  <QueryClientProvider client={queryClient}>
+    <TooltipProvider>
+      <Toaster />
+      <Sonner />
+      <Index />
+    </TooltipProvider>
+  </QueryClientProvider>
+);
+
